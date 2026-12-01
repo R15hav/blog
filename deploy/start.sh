@@ -4,7 +4,8 @@
 #
 #   1. Render nginx.conf.template -> /etc/nginx/nginx.conf (substituting $PORT)
 #   2. Ensure uploads dir exists
-#   3. Validate configuration (SECRET) -- exit non-zero before anything else runs
+#   3. Validate configuration (SECRET, then DATABASE_URL must be PostgreSQL)
+#      -- exit non-zero before migrations or any service starts
 #   4. Run alembic migrations (loud failure if they break)
 #   5. Run supervisord (backend + frontend + nginx) as a child; this script stays
 #      PID 1, forwards TERM/INT/QUIT to it, and exits 1 if a program went FATAL
@@ -13,7 +14,9 @@
 #      policy can recover the container
 #
 # Required env at runtime:
-#   - DATABASE_URL  (postgres or sqlite URL)
+#   - DATABASE_URL  (PostgreSQL URL; the container exits if it is missing,
+#                    malformed or not PostgreSQL. SQLite is for local development
+#                    only: in the image its file would live inside the container)
 #   - SECRET        (JWT signing secret: at least 32 characters, not a
 #                    placeholder; the container exits otherwise.
 #                    Generate with: openssl rand -hex 32)
@@ -44,18 +47,15 @@ chmod 0755 /app/backend/uploads
 
 echo "[start.sh] Validating configuration..."
 (cd /app/backend && /app/backend/.venv/bin/python -m app.core.secret)
+(cd /app/backend && /app/backend/.venv/bin/python -m app.database.url_check)
 
-if [ -n "${DATABASE_URL:-}" ]; then
-    echo "[start.sh] Running alembic migrations..."
-    # Loud failure: if migrations break, the container must NOT proceed --
-    # serving an app against an out-of-date schema corrupts data.
-    cd /app/backend
-    uv run --no-sync alembic upgrade head
-    cd /app
-else
-    echo "[start.sh] WARNING: DATABASE_URL not set -- skipping migrations." >&2
-    echo "[start.sh] WARNING: backend will fall back to sqlite+aiosqlite:///./test.db" >&2
-fi
+echo "[start.sh] Running alembic migrations..."
+# Loud failure: if migrations break (including an unreachable database or
+# wrong credentials), the container must NOT proceed -- serving an app against
+# an out-of-date schema corrupts data.
+cd /app/backend
+uv run --no-sync alembic upgrade head
+cd /app
 
 echo "[start.sh] Starting supervisord..."
 rm -f /run/paper-fatal
