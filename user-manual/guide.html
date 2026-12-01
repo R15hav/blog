@@ -566,7 +566,7 @@ docker compose up -d</pre>
   <table>
     <thead><tr><th>Variable</th><th>Default</th><th>Purpose</th></tr></thead>
     <tbody>
-      <tr><td><code>DATABASE_URL</code></td><td><code>sqlite+aiosqlite:///./test.db</code></td><td>Postgres or SQLite URL. Backend normalises <code>postgres://</code> / <code>postgresql://</code> to <code>postgresql+asyncpg://</code> and turns <code>sslmode</code> into the driver's SSL setting. Without <code>sslmode</code>, SSL is required; use <code>sslmode=disable</code> for a database without SSL (Docker Compose does this).</td></tr>
+      <tr><td><code>DATABASE_URL</code></td><td><code>sqlite+aiosqlite:///./test.db</code></td><td>Database URL. <strong>The Docker image requires a PostgreSQL URL</strong> and refuses to start if it is missing, malformed or points to SQLite; the SQLite default is for local development. Backend normalises <code>postgres://</code> / <code>postgresql://</code> to <code>postgresql+asyncpg://</code> and turns <code>sslmode</code> into the driver's SSL setting. Without <code>sslmode</code>, SSL is required; use <code>sslmode=disable</code> for a database without SSL (Docker Compose does this).</td></tr>
       <tr><td><code>SECRET</code></td><td>(required)</td><td>JWT signing secret. <strong>The backend and container refuse to start if it is missing or obviously unsafe</strong> (at least 32 characters, not a placeholder or a repeated pattern). These checks cannot tell whether a value is random, so generate it with <code>openssl rand -hex 32</code>. Rotating invalidates every existing token.</td></tr>
       <tr><td><code>FIRST_ADMIN_EMAIL</code></td><td>(unset)</td><td>With <code>FIRST_ADMIN_PASSWORD</code>, the first administrator. Used only while no superuser exists: the server creates it as a <strong>new</strong> account. If the email already belongs to an account, bootstrap is refused and an error is logged; an existing account is never promoted.</td></tr>
       <tr><td><code>FIRST_ADMIN_PASSWORD</code></td><td>(unset)</td><td>Password for the first administrator (at least 12 characters). Remove it after the first start.</td></tr>
@@ -668,7 +668,7 @@ WHERE lower(email) = lower('you@example.com');</pre>
   <p>Open <strong>/admin/users</strong> and find the user's row. The row shows one role button — <strong>Make author</strong> if the user is currently a Guest, or <strong>Make guest</strong> if they are currently an Author. The button is hidden on your own row and on superuser rows. To grant admin access to someone else, update <code>is_superuser</code> directly in the database (see Bootstrapping the First Admin, Path B).</p>
 
   <h3>Can I run this on SQLite in production?</h3>
-  <p>It works, but it's not recommended. SQLite cannot handle concurrent writers as well as Postgres, and the SQLite file lives <em>inside</em> the container by default — a stateless redeploy will erase it unless you mount the file onto a persistent disk. Use Postgres for any deployment you care about.</p>
+  <p>No. The Docker image requires a PostgreSQL <code>DATABASE_URL</code> and refuses to start if it is missing or points to SQLite: the SQLite file would live <em>inside</em> the container, and replacing the container would erase it. SQLite remains the zero-setup option for local development.</p>
 
   <h3>Where do uploaded images in my articles go?</h3>
   <p>Nowhere — the platform does not host article images. The Editor.js Image block expects a URL pointing at an already-hosted image (Imgur, S3, GitHub raw, etc.). The <em>only</em> built-in upload is the admin Logo upload, which goes to <code>/app/backend/uploads/</code>.</p>
@@ -876,8 +876,9 @@ public  ──▶│  nginx :$PORT (default 8080)                  │
     <li><code>envsubst '$PORT'</code> renders <code>nginx.conf.template</code> → <code>/etc/nginx/nginx.conf</code></li>
     <li><code>nginx -t</code> validates the rendered config (loud failure)</li>
     <li><code>mkdir -p /app/backend/uploads</code></li>
-    <li><code>uv run --no-sync alembic upgrade head</code> (skipped if <code>DATABASE_URL</code> unset)</li>
-    <li><code>exec /usr/bin/supervisord -c /deploy/supervisord.conf</code></li>
+    <li>Configuration checks: <code>SECRET</code>, then <code>DATABASE_URL</code> must be a PostgreSQL URL (the container exits otherwise)</li>
+    <li><code>uv run --no-sync alembic upgrade head</code> (an unreachable database or wrong credentials stop the container here)</li>
+    <li><code>supervisord -c /deploy/supervisord.conf</code>, run as a child of <code>start.sh</code>, which stays PID 1</li>
   </ol>
 </section>
 

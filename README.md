@@ -254,7 +254,7 @@ The production artifact is the root [`Dockerfile`](Dockerfile), a three-stage bu
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `DATABASE_URL` | `sqlite+aiosqlite:///./test.db` | Database connection. `postgres://` and `postgresql://` URLs are converted for asyncpg automatically. For PostgreSQL, `sslmode` accepts `disable`, `prefer` or `require`; **without it, SSL is required**. Use `?sslmode=disable` for a database without SSL, as [`docker-compose.yml`](docker-compose.yml) does. |
+| `DATABASE_URL` | `sqlite+aiosqlite:///./test.db` | Database connection. **The Docker image requires a PostgreSQL URL** and refuses to start without one, or with a SQLite URL; the SQLite default is for local development. `postgres://` and `postgresql://` URLs are converted for asyncpg automatically. For PostgreSQL, `sslmode` accepts `disable`, `prefer` or `require`; **without it, SSL is required**. Use `?sslmode=disable` for a database without SSL, as [`docker-compose.yml`](docker-compose.yml) does. |
 | `SECRET` | (required) | JWT signing secret. Startup fails if it is missing or obviously unsafe (at least 32 characters, not a placeholder or a repeated pattern); these checks don't prove randomness, so generate it with `openssl rand -hex 32`. Changing it invalidates all existing tokens. |
 | `FIRST_ADMIN_EMAIL` | (unset) | With `FIRST_ADMIN_PASSWORD`, the first administrator. Only used while no superuser exists: the server creates it as a **new** account. If the email already belongs to an account, bootstrap is refused; an existing account is never promoted. |
 | `FIRST_ADMIN_PASSWORD` | (unset) | Password for the first administrator (at least 12 characters). Remove it after the first start. |

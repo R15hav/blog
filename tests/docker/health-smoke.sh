@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Docker smoke test for container health and fail-fast behaviour (issue #74).
+# Docker smoke test for container health and fail-fast behaviour (issue #74)
+# and the image's PostgreSQL-only DATABASE_URL requirement (issue #120).
 # Run from the repo root:  tests/docker/health-smoke.sh   (SKIP_BUILD=1 reuses the image)
 # Creates only resources named paper-health-smoke* / image paper:health-74.
 # No host ports are published.
@@ -10,6 +11,12 @@ IMAGE=paper:health-74
 PROJECT="paper-health-smoke-$RANDOM"
 FATAL_NAME="paper-health-smoke-fatal-$RANDOM"
 LOOP_NAME="paper-health-smoke-loop-$RANDOM"
+CFG_PREFIX="paper-health-smoke-cfg-$RANDOM"
+CFG_NAMES=("$CFG_PREFIX-missing" "$CFG_PREFIX-sqlite" "$CFG_PREFIX-nodb" "$CFG_PREFIX-down" "$CFG_PREFIX-auth")
+LEAK="SmokeLeakPw$RANDOM"  # a password that must never appear in container output
+# The Compose database, reached over the project network by standalone containers.
+NET="${PROJECT}_default"
+PG_URL="postgresql+asyncpg://blog_user:blog_pass@db:5432/blog_db?sslmode=disable"
 TMP="$(mktemp -d)"
 SECRET_VALUE="$(python3 -c 'import secrets;print(secrets.token_hex(32))')"
 FAILED=0
@@ -28,7 +35,7 @@ dc() { docker compose -p "$PROJECT" --env-file "$TMP/env" -f docker-compose.yml 
 
 cleanup() {
     dc down -v --remove-orphans >/dev/null 2>&1 || true
-    docker rm -f "$FATAL_NAME" "$LOOP_NAME" >/dev/null 2>&1 || true
+    docker rm -f "$FATAL_NAME" "$LOOP_NAME" "${CFG_NAMES[@]}" >/dev/null 2>&1 || true
     rm -rf "$TMP"
 }
 trap cleanup EXIT
@@ -69,10 +76,11 @@ fi
 # ---- Scenario 1: healthy -------------------------------------------------
 dc up -d --wait --wait-timeout 180 >/dev/null
 body="$(dc exec -T app curl -s http://127.0.0.1:8080/healthz || true)"
-if [ "$(health)" = healthy ] && [ "$body" = '{"status":"ok"}' ]; then
-    record "1  healthy" PASS "(health=healthy body=$body)"
+sqlite_file="$(dc exec -T app sh -c 'test -e /app/backend/test.db && echo present || echo absent' | tr -d '\r')"
+if [ "$(health)" = healthy ] && [ "$body" = '{"status":"ok"}' ] && [ "$sqlite_file" = absent ]; then
+    record "1  healthy" PASS "(health=healthy body=$body sqlite file $sqlite_file)"
 else
-    record "1  healthy" FAIL "(health=$(health) body=$body)"
+    record "1  healthy" FAIL "(health=$(health) body=$body sqlite file $sqlite_file)"
 fi
 
 # ---- Scenario 1b: brief crash is restarted in place ----------------------
@@ -155,7 +163,7 @@ else
 fi
 
 # ---- Scenario 4: permanent frontend failure ------------------------------
-docker run -d --name "$FATAL_NAME" -e "SECRET=$SECRET_VALUE" \
+docker run -d --name "$FATAL_NAME" -e "SECRET=$SECRET_VALUE" --network "$NET" -e "DATABASE_URL=$PG_URL" \
     -e NODE_OPTIONS=--paper-invalid-option "$IMAGE" >/dev/null
 t0=$SECONDS
 exited() { [ "$(docker inspect -f '{{.State.Running}}' "$FATAL_NAME")" = false ]; }
@@ -177,7 +185,7 @@ fi
 # The listener must stop the container after 3 such consecutive runs.
 printf 'setTimeout(() => process.exit(1), 4000);\n' > "$TMP/crash-after-4s.js"
 chmod 0755 "$TMP"; chmod 0644 "$TMP/crash-after-4s.js"
-docker run -d --name "$LOOP_NAME" -e "SECRET=$SECRET_VALUE" -v "$TMP/crash-after-4s.js:/smoke/crash.js:ro" \
+docker run -d --name "$LOOP_NAME" -e "SECRET=$SECRET_VALUE" --network "$NET" -e "DATABASE_URL=$PG_URL" -v "$TMP/crash-after-4s.js:/smoke/crash.js:ro" \
     -e NODE_OPTIONS=--require=/smoke/crash.js "$IMAGE" >/dev/null
 t0=$SECONDS
 loop_exited() { [ "$(docker inspect -f '{{.State.Running}}' "$LOOP_NAME")" = false ]; }
@@ -194,6 +202,43 @@ if wait_for 120 loop_exited; then
 else
     record "5  runtime crash loop exits" FAIL "(still running after 120s)"
 fi
+
+# ---- Scenarios 6-10: DATABASE_URL must be PostgreSQL (#120) ---------------
+# Each container must exit non-zero without falling back to SQLite: invalid
+# configuration before migrations, an unusable database during migrations, and
+# never with services started, a SQLite file written, or credentials printed.
+stopped() { [ "$(docker inspect -f '{{.State.Running}}' "$1" 2>/dev/null)" = false ]; }
+db_case() { # label name expect_text migrations_expected(0|1) docker-run-args...
+    local label="$1" name="$2" expect="$3" want_mig="$4"; shift 4
+    local t0=$SECONDS
+    docker run -d --name "$name" -e "SECRET=$SECRET_VALUE" "$@" "$IMAGE" >/dev/null
+    if ! wait_for 90 stopped "$name"; then
+        record "$label" FAIL "(still running after 90s)"; return
+    fi
+    local el=$((SECONDS - t0)) code logs mig svc leak sqlite=absent
+    code="$(docker inspect -f '{{.State.ExitCode}}' "$name")"
+    logs="$(docker logs "$name" 2>&1)"
+    mig="$(printf '%s\n' "$logs" | grep -c 'Running alembic migrations' || true)"
+    svc="$(printf '%s\n' "$logs" | grep -c 'Starting supervisord' || true)"
+    leak="$(printf '%s\n' "$logs" | grep -c -e "$LEAK" -e smokeuser || true)"
+    docker cp "$name:/app/backend/test.db" "$TMP/probe.db" >/dev/null 2>&1 && sqlite=present
+    local detail="exit=$code after ${el}s, migrations=$mig, services=$svc, sqlite file $sqlite, leaks=$leak"
+    if [ "$code" != 0 ] && [ "$mig" = "$want_mig" ] && [ "$svc" = 0 ] && [ "$sqlite" = absent ] \
+        && [ "$leak" = 0 ] && printf '%s\n' "$logs" | grep -q -e "$expect"; then
+        record "$label" PASS "($detail)"
+    else
+        record "$label" FAIL "($detail; expected text: $expect)"
+    fi
+}
+db_case "6  DATABASE_URL missing" "${CFG_NAMES[0]}" "DATABASE_URL is not set" 0
+db_case "7  explicit SQLite URL" "${CFG_NAMES[1]}" "DATABASE_URL points to SQLite" 0 \
+    -e "DATABASE_URL=sqlite+aiosqlite:///./test.db"
+db_case "8  URL without database" "${CFG_NAMES[2]}" "DATABASE_URL does not name a database" 0 \
+    -e "DATABASE_URL=postgresql://smokeuser:$LEAK@db:5432/"
+db_case "9  PostgreSQL unreachable" "${CFG_NAMES[3]}" "Connect call failed\|ConnectionRefusedError" 1 \
+    --network "$NET" -e "DATABASE_URL=postgresql+asyncpg://smokeuser:$LEAK@db:5999/blog_db?sslmode=disable"
+db_case "10 wrong credentials" "${CFG_NAMES[4]}" "password authentication failed" 1 \
+    --network "$NET" -e "DATABASE_URL=postgresql+asyncpg://blog_user:$LEAK@db:5432/blog_db?sslmode=disable"
 
 echo
 echo "==== Summary ===="
