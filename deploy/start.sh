@@ -8,7 +8,8 @@
 #   4. Run alembic migrations (loud failure if they break)
 #   5. Run supervisord (backend + frontend + nginx) as a child; this script stays
 #      PID 1, forwards TERM/INT/QUIT to it, and exits 1 if a program went FATAL
-#      (marker /run/paper-fatal, see supervisor_fatal_exit.py) so the restart
+#      at startup or crash-looped at runtime (marker /run/paper-fatal, see
+#      supervisor_fatal_exit.py) so the restart
 #      policy can recover the container
 #
 # Required env at runtime:
@@ -73,7 +74,7 @@ while kill -0 "$SUPERVISOR_PID" 2>/dev/null; do
 done
 
 if [ -f /run/paper-fatal ]; then
-    echo "[start.sh] FATAL: $(cat /run/paper-fatal) failed to start; exiting so the restart policy can recover the container" >&2
+    echo "[start.sh] FATAL: $(cat /run/paper-fatal); exiting so the restart policy can recover the container" >&2
     exit 1
 fi
 exit "$STATUS"

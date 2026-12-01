@@ -9,6 +9,7 @@ cd "$(dirname "$0")/../.."
 IMAGE=paper:health-74
 PROJECT="paper-health-smoke-$RANDOM"
 FATAL_NAME="paper-health-smoke-fatal-$RANDOM"
+LOOP_NAME="paper-health-smoke-loop-$RANDOM"
 TMP="$(mktemp -d)"
 SECRET_VALUE="$(python3 -c 'import secrets;print(secrets.token_hex(32))')"
 FAILED=0
@@ -27,7 +28,7 @@ dc() { docker compose -p "$PROJECT" --env-file "$TMP/env" -f docker-compose.yml 
 
 cleanup() {
     dc down -v --remove-orphans >/dev/null 2>&1 || true
-    docker rm -f "$FATAL_NAME" >/dev/null 2>&1 || true
+    docker rm -f "$FATAL_NAME" "$LOOP_NAME" >/dev/null 2>&1 || true
     rm -rf "$TMP"
 }
 trap cleanup EXIT
@@ -92,6 +93,38 @@ else
     fi
 fi
 
+# ---- Scenario 1c: stale crash history is forgotten after a stable run -------
+# 1b left one short-lived run on the count. Crash once more right away (count 2,
+# one below the limit of 3), let the restarted server run for over 60s, then
+# crash it again: that run was stable, so the count resets and the container
+# must stay up instead of exiting on a third "consecutive" crash.
+t0=$SECONDS
+ok=1; detail=""
+new_server() { # wait for a next-server pid different from $1; prints it
+    local n deadline=$((SECONDS + 60))
+    while [ $SECONDS -lt $deadline ]; do
+        n="$(node_pids)"; n="${n%% *}"
+        if [ -n "$n" ] && [ "$n" != "$1" ]; then echo "$n"; return 0; fi
+        sleep 1
+    done
+    return 1
+}
+p1="$(node_pids)"; p1="${p1%% *}"
+dc exec -T app sh -c "kill $p1"
+p2="$(new_server "$p1")" || { ok=0; detail+="no restart after 2nd crash "; }
+sleep 65
+[ "$(running)" = true ] || { ok=0; detail+="exited before 3rd crash "; }
+dc exec -T app sh -c "kill $p2" 2>/dev/null || true
+p3="$(new_server "$p2")" || { ok=0; detail+="no restart after 3rd crash "; }
+sleep 15
+[ "$(running)" = true ] || { ok=0; detail+="container exited on stale history "; }
+wait_for 60 is_healthy || { ok=0; detail+="not healthy again (health=$(health)) "; }
+if [ "$ok" = 1 ]; then
+    record "1c stale history" PASS "(pids $p1 -> $p2 -> $p3, still running and healthy, $((SECONDS - t0))s)"
+else
+    record "1c stale history" FAIL "($detail)"
+fi
+
 # ---- Scenario 2: DB down -------------------------------------------------
 t0=$SECONDS
 dc stop db >/dev/null 2>&1
@@ -136,6 +169,30 @@ if wait_for 90 exited; then
     fi
 else
     record "4  fatal frontend exits" FAIL "(still running after 90s)"
+fi
+
+# ---- Scenario 5: runtime crash loop -------------------------------------
+# The Next.js server reaches RUNNING, then exits 4s later, every time (a real
+# runtime crash, not a startup failure, so supervisord never marks it FATAL).
+# The listener must stop the container after 3 such consecutive runs.
+printf 'setTimeout(() => process.exit(1), 4000);\n' > "$TMP/crash-after-4s.js"
+chmod 0755 "$TMP"; chmod 0644 "$TMP/crash-after-4s.js"
+docker run -d --name "$LOOP_NAME" -e "SECRET=$SECRET_VALUE" -v "$TMP/crash-after-4s.js:/smoke/crash.js:ro" \
+    -e NODE_OPTIONS=--require=/smoke/crash.js "$IMAGE" >/dev/null
+t0=$SECONDS
+loop_exited() { [ "$(docker inspect -f '{{.State.Running}}' "$LOOP_NAME")" = false ]; }
+if wait_for 120 loop_exited; then
+    el=$((SECONDS - t0))
+    code="$(docker inspect -f '{{.State.ExitCode}}' "$LOOP_NAME")"
+    logs="$(docker logs "$LOOP_NAME" 2>&1)"
+    runs="$(printf '%s\n' "$logs" | grep -c "success: frontend entered RUNNING state" || true)"
+    if [ "$code" = 1 ] && printf '%s\n' "$logs" | grep -q '\[start.sh\] FATAL: frontend crashed 3 times in a row'; then
+        record "5  runtime crash loop exits" PASS "(exit=$code after ${el}s, frontend reached RUNNING ${runs}x)"
+    else
+        record "5  runtime crash loop exits" FAIL "(exit=$code after ${el}s, runs=$runs, crash-loop line missing?)"
+    fi
+else
+    record "5  runtime crash loop exits" FAIL "(still running after 120s)"
 fi
 
 echo
