@@ -11,8 +11,8 @@ import {
   getAllowRegistration,
 } from "../_lib/theme";
 import NavLinks from "./components/NavLinks";
+import { publicImageUrl } from "../_lib/public_url";
 
-const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 const APP_URL = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -37,9 +37,7 @@ export async function generateMetadata(): Promise<Metadata> {
   const ogTitle = siteName;
   const ogDescription = ogSettings.ogDescription || siteDescription || "An open-source configurable blog platform";
   const rawOgImage = ogSettings.ogImageUrl || logoUrl;
-  const absoluteOgImage = rawOgImage
-    ? rawOgImage.startsWith("http") ? rawOgImage : `${API}${rawOgImage}`
-    : null;
+  const absoluteOgImage = publicImageUrl(rawOgImage, metadataBase.href);
 
   const metaDescription = siteDescription || "An open-source configurable blog platform";
 
@@ -67,10 +65,11 @@ export async function generateMetadata(): Promise<Metadata> {
 export default async function BlogLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
-  const [themeUrl, siteName, allowRegistration] = await Promise.all([
+  const [themeUrl, siteName, allowRegistration, logoUrl] = await Promise.all([
     getActiveThemeUrl(),
     getSiteName(),
     getAllowRegistration(),
+    getLogoUrl(),
   ]);
 
   return (
@@ -86,7 +85,7 @@ export default async function BlogLayout({
       </head>
       <body>
         <AuthProvider>
-          <NavLinks siteName={siteName} allowRegistration={allowRegistration} />
+          <NavLinks siteName={siteName} allowRegistration={allowRegistration} logoUrl={logoUrl} />
           {children}
         </AuthProvider>
       </body>

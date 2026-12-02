@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { useAuth } from "../../context/AuthContext";
 import { usePathname, useRouter } from "next/navigation";
+import { browserLogoUrl } from "../../_lib/public_url";
 
 function SearchIcon() {
   return (
@@ -31,11 +32,16 @@ function XIcon() {
   );
 }
 
-export default function NavLinks({ siteName = "Blog", allowRegistration = true }: { siteName?: string; allowRegistration?: boolean }) {
+export default function NavLinks({
+  siteName = "Blog",
+  allowRegistration = true,
+  logoUrl = null,
+}: { siteName?: string; allowRegistration?: boolean; logoUrl?: string | null }) {
   const { user, logout } = useAuth()!;
   const pathname = usePathname();
   const router = useRouter();
   const [menuOpen, setMenuOpen] = useState(false);
+  const logoSrc = browserLogoUrl(logoUrl);
 
   const canWrite = user?.is_superuser || ["author", "admin"].includes(user?.role ?? "");
   const initials = user?.email
@@ -55,9 +61,18 @@ export default function NavLinks({ siteName = "Blog", allowRegistration = true }
     <nav className="nav">
       <div className="nav-bar">
         <div className="nav-left">
-          <a className="wordmark" href="/">
-            {siteName}
-            <span className="dot" />
+          <a className={logoSrc ? "wordmark wordmark-logo" : "wordmark"} href="/">
+            {logoSrc ? (
+              // The logo replaces the wordmark; its alt text keeps the site name for screen readers.
+              // A plain <img>: logo_url may be any external host, which next/image would need configured.
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={logoSrc} alt={siteName} />
+            ) : (
+              <>
+                {siteName}
+                <span className="dot" />
+              </>
+            )}
           </a>
           <div className="nav-desktop-links">
             <a className={`nav-link${pathname === "/" ? " active" : ""}`} href="/">Home</a>

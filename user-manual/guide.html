@@ -494,7 +494,7 @@
     <tbody>
       <tr><td><code>site_name</code></td><td>Wordmark in the navbar, default <code>&lt;title&gt;</code> on every page.</td></tr>
       <tr><td><code>site_description</code></td><td>Default meta description.</td></tr>
-      <tr><td><code>site_url</code></td><td>Canonical site origin used by <code>sitemap.xml</code> and <code>robots.txt</code>.</td></tr>
+      <tr><td><code>site_url</code></td><td>Canonical site origin used by <code>sitemap.xml</code>, <code>robots.txt</code> and canonical links. Uploaded logo and OpenGraph images are also given full URLs on this origin for social link previews, so set it to the public address.</td></tr>
       <tr><td><code>logo_url</code></td><td>Image shown in the navbar instead of the wordmark. Either an external URL or one returned by the upload endpoint below.</td></tr>
       <tr><td><code>allow_registration</code></td><td>When false, the registration page and "Get started" links are hidden and the backend rejects new registrations with HTTP 403.</td></tr>
       <tr><td><code>og_title</code> / <code>og_description</code> / <code>og_image_url</code></td><td>OpenGraph metadata for social link previews. Falls back to the site name / description if blank.</td></tr>

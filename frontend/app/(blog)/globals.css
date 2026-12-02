@@ -97,6 +97,8 @@ a { color: var(--accent-ink); }
   letter-spacing: -0.01em; color: var(--ink);
   display: inline-flex; align-items: baseline; gap: 3px; text-decoration: none;
 }
+.wordmark-logo { align-items: center; }
+.wordmark-logo img { display: block; height: 32px; width: auto; max-width: 200px; object-fit: contain; }
 .wordmark .dot {
   width: 7px; height: 7px; border-radius: 50%; background: var(--accent);
   display: inline-block; transform: translateY(-3px);
