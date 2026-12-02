@@ -4,6 +4,7 @@ import TableOfContents from "../../components/TableOfContents";
 import ArticleInteractions from "../../components/ArticleInteractions";
 import BookmarkRailButton from "../../components/BookmarkRailButton";
 import ShareRailButton from "../../components/ShareRailButton";
+import { publicImageUrl } from "../../../_lib/public_url";
 
 const _API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 const _APP_URL = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
@@ -55,11 +56,8 @@ export async function generateMetadata({ params }) {
   const title = article.title || "Untitled";
   const description = _firstParagraphText(blocks);
   const siteUrl = settings?.site_url || _APP_URL;
-  const logoUrl = settings?.logo_url ?? null;
-  const absoluteLogoUrl = logoUrl
-    ? (logoUrl.startsWith("http") ? logoUrl : `${_API}${logoUrl}`)
-    : null;
-  const ogImage = _firstImageUrl(blocks) ?? absoluteLogoUrl;
+  const ogImage =
+    publicImageUrl(_firstImageUrl(blocks), siteUrl) ?? publicImageUrl(settings?.logo_url, siteUrl);
   const canonicalUrl = `${siteUrl}/article/${articleId}`;
   const authorDisplay = article.author_name ?? null;
 
